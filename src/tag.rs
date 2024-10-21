@@ -404,6 +404,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mockito::mock;
 
     #[test]
     fn build_query() {
@@ -438,5 +439,178 @@ mod tests {
                 has_artist: true,
             }
         );
+    }
+
+    #[tokio::test]
+    async fn tags_paginated_ordered_by_count() {
+        let client = Client::new(&mockito::server_url(), b"rs621/unit_test").unwrap();
+
+        let query = Query::new().order(Order::Count).per_page(1);
+
+        let _page1 = mock("GET", "/tags.json?limit=1&search%5Border%5D=count")
+            .with_body(include_str!("mocked/tags_order-count_limit-1_page-1.json"))
+            .create();
+        let _page2 = mock("GET", "/tags.json?limit=1&page=2&search%5Border%5D=count")
+            .with_body(include_str!("mocked/tags_order-count_limit-1_page-2.json"))
+            .create();
+        let _page3 = mock("GET", "/tags.json?limit=1&page=3&search%5Border%5D=count")
+            .with_body(include_str!("mocked/tags_empty.json"))
+            .create();
+
+        let expected = vec![
+            Ok(Tag {
+                id: 12054,
+                name: "mammal".into(),
+                post_count: 3350829,
+                related_tags_updated_at: "2024-10-12T17:22:13.554-04:00".parse().ok(),
+                category: Category::Species,
+                is_locked: false,
+                created_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+                updated_at: "2024-10-12T17:22:13.554-04:00".parse().unwrap(),
+            }),
+            Ok(Tag {
+                id: 7115,
+                name: "anthro".into(),
+                post_count: 3288365,
+                related_tags_updated_at: "2024-10-11T10:06:56.303-04:00".parse().ok(),
+                category: Category::General,
+                is_locked: false,
+                created_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+                updated_at: "2024-10-11T10:06:56.303-04:00".parse().unwrap(),
+            }),
+        ];
+
+        let actual = client.tag_search(query).collect::<Vec<_>>().await;
+
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn tags_paginated_before() {
+        let client = Client::new(&mockito::server_url(), b"rs621/unit_test").unwrap();
+
+        let query = Query::new().per_page(2).page(Cursor::Before(12054));
+
+        let _page1 = mock("GET", "/tags.json?limit=2&page=b12054")
+            .with_body(include_str!("mocked/tags_limit-2_page-b12054.json"))
+            .create();
+        let _page2 = mock("GET", "/tags.json?limit=2&page=b12052")
+            .with_body(include_str!("mocked/tags_limit-2_page-b12052.json"))
+            .create();
+        let _page3 = mock("GET", "/tags.json?limit=2&page=b12048")
+            .with_body(include_str!("mocked/tags_empty.json"))
+            .create();
+
+        let expected = vec![
+            Ok(Tag {
+                id: 12053,
+                name: "sefeiren".into(),
+                post_count: 1581,
+                related_tags_updated_at: "2022-04-06T06:21:26.712-04:00".parse().ok(),
+                category: Category::Artist,
+                is_locked: false,
+                created_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+                updated_at: "2022-04-06T06:21:26.713-04:00".parse().unwrap(),
+            }),
+            Ok(Tag {
+                id: 12052,
+                name: "skee".into(),
+                post_count: 2,
+                related_tags_updated_at: "2020-02-24T21:51:39.390-05:00".parse().ok(),
+                category: Category::Artist,
+                is_locked: false,
+                created_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+                updated_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+            }),
+            Ok(Tag {
+                id: 12051,
+                name: "kash".into(),
+                post_count: 5,
+                related_tags_updated_at: "2020-03-04T21:55:37.812-05:00".parse().ok(),
+                category: Category::Character,
+                is_locked: false,
+                created_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+                updated_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+            }),
+            Ok(Tag {
+                id: 12048,
+                name: "fish_bowl".into(),
+                post_count: 147,
+                related_tags_updated_at: "2021-12-11T15:59:15.118-05:00".parse().ok(),
+                category: Category::General,
+                is_locked: false,
+                created_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+                updated_at: "2021-12-11T15:59:15.118-05:00".parse().unwrap(),
+            }),
+        ];
+
+        let actual = client.tag_search(query).collect::<Vec<_>>().await;
+
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn tags_paginated_after() {
+        let client = Client::new(&mockito::server_url(), b"rs621/unit_test").unwrap();
+
+        let query = Query::new().per_page(2).page(Cursor::After(12047));
+
+        let _page1 = mock("GET", "/tags.json?limit=2&page=a12047")
+            .with_body(include_str!("mocked/tags_limit-2_page-a12047.json"))
+            .create();
+        let _page2 = mock("GET", "/tags.json?limit=2&page=a12051")
+            .with_body(include_str!("mocked/tags_limit-2_page-a12051.json"))
+            .create();
+        let _page3 = mock("GET", "/tags.json?limit=2&page=a12053")
+            .with_body(include_str!("mocked/tags_empty.json"))
+            .create();
+
+        // Even with `page=a...`, each page is returned in descending order.
+        let expected = vec![
+            Ok(Tag {
+                id: 12051,
+                name: "kash".into(),
+                post_count: 5,
+                related_tags_updated_at: "2020-03-04T21:55:37.812-05:00".parse().ok(),
+                category: Category::Character,
+                is_locked: false,
+                created_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+                updated_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+            }),
+            Ok(Tag {
+                id: 12048,
+                name: "fish_bowl".into(),
+                post_count: 147,
+                related_tags_updated_at: "2021-12-11T15:59:15.118-05:00".parse().ok(),
+                category: Category::General,
+                is_locked: false,
+                created_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+                updated_at: "2021-12-11T15:59:15.118-05:00".parse().unwrap(),
+            }),
+            Ok(Tag {
+                id: 12053,
+                name: "sefeiren".into(),
+                post_count: 1581,
+                related_tags_updated_at: "2022-04-06T06:21:26.712-04:00".parse().ok(),
+                category: Category::Artist,
+                is_locked: false,
+                created_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+                updated_at: "2022-04-06T06:21:26.713-04:00".parse().unwrap(),
+            }),
+            Ok(Tag {
+                id: 12052,
+                name: "skee".into(),
+                post_count: 2,
+                related_tags_updated_at: "2020-02-24T21:51:39.390-05:00".parse().ok(),
+                category: Category::Artist,
+                is_locked: false,
+                created_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+                updated_at: "2020-03-05T05:49:37.994-05:00".parse().unwrap(),
+            }),
+        ];
+
+        let actual = client.tag_search(query).collect::<Vec<_>>().await;
+
+        assert_eq!(actual, expected);
     }
 }
