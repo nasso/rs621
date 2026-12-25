@@ -16,7 +16,9 @@ mod rate_limit;
 const REQ_COOLDOWN_DURATION: std::time::Duration = std::time::Duration::from_millis(600);
 
 use futures::Future;
+
 use reqwest::{Response, Url};
+
 use serde::Serialize;
 
 use serde_with::{DeserializeFromStr, SerializeDisplay};
@@ -250,6 +252,42 @@ impl Client {
         self.post_response(endpoint, &Form { _method: "delete" })
             .await?;
         Ok(())
+    }
+
+    pub(crate) async fn get_json_endpoint_query<T, R>(&self, endpoint: &str, query: &T) -> Result<R>
+    where
+        T: serde::Serialize,
+        R: serde::de::DeserializeOwned,
+    {
+        let url = self.url(endpoint)?;
+        let future = self
+            .client
+            .get(url.clone())
+            .query(query)
+            .headers(self.headers.clone())
+            .send();
+
+        let res = self
+            .rate_limit
+            .clone()
+            .check(future)
+            .await
+            .map_err(|x| Error::CannotSendRequest(x.to_string()))?;
+
+        if res.status().is_success() {
+            res.json()
+                .await
+                .map_err(|e| Error::Serial(format!("{}", e)))
+        } else {
+            Err(Error::Http {
+                url: res.url().clone(),
+                code: res.status().as_u16(),
+                reason: match res.json::<serde_json::Value>().await {
+                    Ok(v) => v["reason"].as_str().map(ToString::to_string),
+                    Err(_) => None,
+                },
+            })
+        }
     }
 
     pub fn get_json_endpoint(
