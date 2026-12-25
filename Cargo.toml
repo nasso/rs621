@@ -43,7 +43,7 @@ mockito = "0.30"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-gloo-timers = { optional = true, version = "0.3", features = ["futures"] }
+gloo-timers = { optional = true, version = "0.4", features = ["futures"] }
 futures = { optional = true, version = "0.3", features = ["std", "alloc"] }
 web-time = { optional = true, version = "1.1.0" }
 
