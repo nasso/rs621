@@ -24,7 +24,7 @@ socks = ["reqwest/socks"]
 rate-limit = ["gloo-timers", "futures", "web-time", "tokio"]
 
 [dependencies]
-thiserror = "1"
+thiserror = "2"
 url = "2"
 urlencoding = "1"
 chrono = { version = "0.4", features = ["serde"] }
