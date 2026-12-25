@@ -232,7 +232,7 @@ where
         let ordered = tags.iter().any(|t| t.starts_with("order:"));
 
         Query {
-            url_encoded_tags,
+            url_encoded_tags: url_encoded_tags.into_owned(),
             ordered,
         }
     }
