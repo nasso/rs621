@@ -358,27 +358,14 @@ impl Client {
         &self,
         query: Option<Query>,
     ) -> Option<(impl Iterator<Item = Rs621Result<Tag>>, Option<Query>)> {
-        // `/tags.json` is weird and returns `{ tags: [] }` instead of the empty array when there
-        // are no results.
-        #[derive(Deserialize)]
-        #[serde(untagged, deny_unknown_fields)]
-        enum MaybeTags {
-            #[allow(dead_code)]
-            Empty {
-                tags: [(); 0],
-            },
-            Items(Vec<Tag>),
-        }
-
         // `query` will be `None` if the previous `tag_search_page` errored. If that is the case,
         // this run of `tag_search_page` will return `None` to end the stream.
         let mut query = query?;
 
-        let tags = match self.get_json_endpoint_query("/tags.json", &query).await {
+        let tags = match self.get_json_endpoint_query::<_, Vec<Tag>>("/tags.json", &query).await {
             Err(e) => return Some((Either::Left(std::iter::once(Err(e))), None)),
-            Ok(MaybeTags::Empty { .. }) => return None,
-            Ok(MaybeTags::Items(i)) if i.is_empty() => return None,
-            Ok(MaybeTags::Items(i)) => i,
+            Ok(i) if i.is_empty() => return None,
+            Ok(i) => i,
         };
 
         let (min, max) = tags.iter().map(|x| x.id).minmax().into_option().unwrap();
@@ -455,7 +442,7 @@ mod tests {
             .with_body(include_str!("mocked/tags_order-count_limit-1_page-2.json"))
             .create();
         let _page3 = mock("GET", "/tags.json?limit=1&page=3&search%5Border%5D=count")
-            .with_body(include_str!("mocked/tags_empty.json"))
+            .with_body("[]")
             .create();
 
         let expected = vec![
@@ -499,7 +486,7 @@ mod tests {
             .with_body(include_str!("mocked/tags_limit-2_page-b12052.json"))
             .create();
         let _page3 = mock("GET", "/tags.json?limit=2&page=b12048")
-            .with_body(include_str!("mocked/tags_empty.json"))
+            .with_body("[]")
             .create();
 
         let expected = vec![
@@ -563,7 +550,7 @@ mod tests {
             .with_body(include_str!("mocked/tags_limit-2_page-a12051.json"))
             .create();
         let _page3 = mock("GET", "/tags.json?limit=2&page=a12053")
-            .with_body(include_str!("mocked/tags_empty.json"))
+            .with_body("[]")
             .create();
 
         // Even with `page=a...`, each page is returned in descending order.

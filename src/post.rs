@@ -22,35 +22,103 @@ use {
 /// Chunk size used for iterators performing requests
 const ITER_CHUNK_SIZE: u64 = 320;
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct PostFile {
-    pub width: u64,
-    pub height: u64,
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Files {
+    pub meta: FilesMeta,
+    pub original: FilesOriginal,
+    pub preview: FilesSample,
+    pub sample: FilesSample,
+
+    #[serde(default)]
+    pub video: Option<FilesVideo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct FilesMeta {
+    pub md5: String,
     pub ext: String,
     pub size: u64,
-    pub md5: String,
-    pub url: Option<String>,
+    pub duration: Option<f64>,
+    pub has_sample: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct PostPreview {
+pub struct FilesOriginal {
     pub width: u64,
     pub height: u64,
     pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct PostSample {
+pub struct FilesSample {
+    pub width: u64,
+    pub height: u64,
+    pub jpg: Option<String>,
+    pub webp: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct FilesVideo {
+    pub has: bool,
+    pub original: SampleAlternate,
+    pub variants: VideoVariants,
+    pub samples: VideoSamples,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SampleAlternate {
+    pub fps: f64,
+    pub codec: Option<String>,
+    pub size: u64,
     pub width: u64,
     pub height: u64,
     pub url: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct VideoVariants {
+    #[serde(default)]
+    pub webm: Option<SampleAlternate>,
+
+    #[serde(default)]
+    pub mp4: Option<SampleAlternate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct VideoSamples {
+    #[serde(default, rename = "480p")]
+    pub p480: Option<SampleAlternate>,
+
+    #[serde(default, rename = "720p")]
+    pub p720: Option<SampleAlternate>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct PostScore {
+pub struct Score {
     pub up: i64,
     pub down: i64,
     pub total: i64,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
+pub struct UpDownVote {
+    pub up: i64,
+    pub down: i64,
+    pub score: i64,
+
+    #[serde(deserialize_with = "VoteDir::deserialize_our_score")]
+    pub our_score: Option<VoteDir>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Stats {
+    pub score: Score,
+    pub fav_count: u64,
+    pub is_favorited: bool,
+    #[serde(deserialize_with = "VoteDir::deserialize_our_score")]
+    pub vote: Option<VoteDir>,
+    pub comment_count: u64,
+    pub hotness: f64,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -65,26 +133,7 @@ pub enum VoteDir {
     Down,
 }
 
-impl From<VoteDir> for i8 {
-    fn from(value: VoteDir) -> Self {
-        match value {
-            VoteDir::Up => 1,
-            VoteDir::Down => -1,
-        }
-    }
-}
-
-#[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
-pub struct VoteScore {
-    pub up: i64,
-    pub down: i64,
-    pub score: i64,
-
-    #[serde(deserialize_with = "VoteScore::deserialize_our_score")]
-    pub our_score: Option<VoteDir>,
-}
-
-impl VoteScore {
+impl VoteDir {
     fn deserialize_our_score<'de, D>(d: D) -> Result<Option<VoteDir>, D::Error>
     where
         D: Deserializer<'de>,
@@ -106,15 +155,13 @@ impl VoteScore {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
-pub struct PostTags {
-    pub general: Vec<String>,
-    pub species: Vec<String>,
-    pub character: Vec<String>,
-    pub artist: Vec<String>,
-    pub invalid: Vec<String>,
-    pub lore: Vec<String>,
-    pub meta: Vec<String>,
+impl From<VoteDir> for i8 {
+    fn from(value: VoteDir) -> Self {
+        match value {
+            VoteDir::Up => 1,
+            VoteDir::Down => -1,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
@@ -146,35 +193,39 @@ pub enum PostRating {
 #[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
 pub struct PostRelationships {
     pub parent_id: Option<u64>,
-    pub has_children: bool,
-    pub has_active_children: bool,
     pub children: Vec<u64>,
 }
 
 /// Structure representing a post.
-#[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 pub struct Post {
     pub id: u64,
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
-    pub file: PostFile,
-    pub preview: PostPreview,
-    pub sample: Option<PostSample>,
-    pub score: PostScore,
-    pub tags: PostTags,
+    pub files: Files,
+    pub stats: Stats,
+    pub tags: Vec<String>,
     pub locked_tags: Vec<String>,
     pub change_seq: u64,
     pub flags: PostFlags,
     pub rating: PostRating,
-    pub fav_count: u64,
     pub sources: Vec<String>,
     pub pools: Vec<u64>,
     pub relationships: PostRelationships,
     pub approver_id: Option<u64>,
     pub uploader_id: u64,
+    pub uploader_name: String,
     pub description: String,
-    pub comment_count: u64,
-    pub is_favorited: bool,
+    pub has: Has,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
+pub struct Has {
+    pub parent: bool,
+    pub children: bool,
+    pub active_children: bool,
+    pub notes: bool,
+    pub sample: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
@@ -182,11 +233,6 @@ pub struct Post {
 pub struct PostFavorite {
     pub post_id: u64,
     pub favorite_count: u64,
-}
-
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-struct PostListApiResponse {
-    pub posts: Vec<Post>,
 }
 
 fn nullable_bool_from_json<'de, D>(de: D) -> Result<bool, D::Error>
@@ -295,9 +341,8 @@ impl<'a> Stream for PostSearchStream<'a> {
                             Ok(body) => {
                                 // put everything in the chunk
                                 this.chunk =
-                                    match serde_json::from_value::<PostListApiResponse>(body) {
+                                    match serde_json::from_value::<Vec<Post>>(body) {
                                         Ok(res) => res
-                                            .posts
                                             .into_iter()
                                             .rev()
                                             .map(Ok)
@@ -447,9 +492,8 @@ where
                             Ok(body) => {
                                 // put everything in the chunk
                                 this.chunk =
-                                    match serde_json::from_value::<PostListApiResponse>(body) {
+                                    match serde_json::from_value::<Vec<Post>>(body) {
                                         Ok(res) => res
-                                            .posts
                                             .into_iter()
                                             .rev()
                                             .map(Ok)
@@ -652,7 +696,7 @@ impl Client {
         id: u64,
         method: VoteMethod,
         dir: VoteDir,
-    ) -> Result<VoteScore, Error> {
+    ) -> Result<UpDownVote, Error> {
         #[derive(Serialize)]
         struct Form {
             score: i8,
@@ -699,7 +743,7 @@ mod tests {
         .with_body(body)
         .create();
 
-        let expected = serde_json::from_str::<VoteScore>(body).unwrap();
+        let expected = serde_json::from_str::<UpDownVote>(body).unwrap();
 
         assert_eq!(
             client
@@ -769,11 +813,10 @@ mod tests {
                 .try_collect::<Vec<_>>()
                 .await
                 .unwrap(),
-            serde_json::from_str::<PostListApiResponse>(include_str!(
+            serde_json::from_str::<Vec<Post>>(include_str!(
                 "mocked/320_page-1_fluffy_rating-s_order-score.json"
             ))
             .unwrap()
-            .posts
             .into_iter()
             .take(100)
             .collect::<Vec<_>>()
@@ -811,6 +854,12 @@ mod tests {
             .create(),
         ];
 
+            client
+                .post_search(query.clone())
+                .take(400)
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap();
         assert_eq!(
             client
                 .post_search(query)
@@ -818,14 +867,12 @@ mod tests {
                 .try_collect::<Vec<_>>()
                 .await
                 .unwrap(),
-            serde_json::from_str::<PostListApiResponse>(PAGES[0])
+            serde_json::from_str::<Vec<_>>(PAGES[0])
                 .unwrap()
-                .posts
                 .into_iter()
                 .chain(
-                    serde_json::from_str::<PostListApiResponse>(PAGES[1])
+                    serde_json::from_str::<Vec<_>>(PAGES[1])
                         .unwrap()
-                        .posts
                         .into_iter()
                 )
                 .take(400)
@@ -838,9 +885,9 @@ mod tests {
         let client = Client::new(&mockito::server_url(), b"rs621/unit_test").unwrap();
 
         let query = Query::from(&["fluffy", "rating:s"][..]);
-        let response_json = include_str!("mocked/320_fluffy_rating-s_before-2269211.json");
-        let response: PostListApiResponse = serde_json::from_str(response_json).unwrap();
-        let expected: Vec<_> = response.posts.into_iter().take(80).collect();
+        let response_json = include_str!("mocked/320_fluffy_rating-s_before-6941345.json");
+        let response: Vec<Post> = serde_json::from_str(response_json).unwrap();
+        let expected: Vec<_> = response.into_iter().take(80).collect();
 
         let _m = mock(
             "GET",
@@ -870,18 +917,17 @@ mod tests {
         let query = Query::from(&["fluffy", "rating:s"][..]);
         let responses_json: [&str; 2] = [
             include_str!("mocked/320_fluffy_rating-s.json"),
-            include_str!("mocked/320_fluffy_rating-s_before-2269211.json"),
+            include_str!("mocked/320_fluffy_rating-s_before-6941345.json"),
         ];
-        let mut responses: [Option<PostListApiResponse>; 2] = [
+        let mut responses: [Option<Vec<Post>>; 2] = [
             Some(serde_json::from_str(responses_json[0]).unwrap()),
             Some(serde_json::from_str(responses_json[1]).unwrap()),
         ];
         let expected: Vec<_> = responses[0]
             .take()
             .unwrap()
-            .posts
             .into_iter()
-            .chain(responses[1].take().unwrap().posts.into_iter())
+            .chain(responses[1].take().unwrap().into_iter())
             .take(400)
             .collect();
 
@@ -898,7 +944,7 @@ mod tests {
             mock(
                 "GET",
                 Matcher::Exact(format!(
-                    "/posts.json?limit={}&page=b2269211&tags={}",
+                    "/posts.json?limit={}&page=b6941345&tags={}",
                     ITER_CHUNK_SIZE, query.url_encoded_tags
                 )),
             )
@@ -922,7 +968,7 @@ mod tests {
         let client = Client::new(&mockito::server_url(), b"rs621/unit_test").unwrap();
 
         let query = Query::from(&["fluffy", "rating:s"][..]);
-        let response = "{\"posts\":[]}";
+        let response = "[]";
 
         let _m = mock(
             "GET",
@@ -951,8 +997,8 @@ mod tests {
 
         let query = Query::from(&["fluffy", "rating:s"][..]);
         let response_json = include_str!("mocked/320_fluffy_rating-s.json");
-        let response: PostListApiResponse = serde_json::from_str(response_json).unwrap();
-        let expected: Vec<_> = response.posts.into_iter().take(5).collect();
+        let response: Vec<_> = serde_json::from_str(response_json).unwrap();
+        let expected: Vec<_> = response.into_iter().take(5).collect();
 
         let _m = mock(
             "GET",
@@ -980,8 +1026,7 @@ mod tests {
         let client = Client::new(&mockito::server_url(), b"rs621/unit_test").unwrap();
 
         let response_json = include_str!("mocked/id_8595_535_2105_1470.json");
-        let response: PostListApiResponse = serde_json::from_str(response_json).unwrap();
-        let expected = response.posts;
+        let expected: Vec<Post> = serde_json::from_str(response_json).unwrap();
 
         let _m = mock("GET", "/posts.json?tags=id%3A8595,535,2105,1470")
             .with_body(response_json)
@@ -990,6 +1035,27 @@ mod tests {
         assert_eq!(
             client
                 .get_posts(&[8595, 535, 2105, 1470])
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap(),
+            expected,
+        );
+    }
+
+    #[tokio::test]
+    async fn get_posts_video() {
+        let client = Client::new(&mockito::server_url(), b"rs621/unit_test").unwrap();
+
+        let response_json = include_str!("mocked/id_6278848.json");
+        let expected: Vec<Post> = serde_json::from_str(response_json).unwrap();
+
+        let _m = mock("GET", "/posts.json?tags=id%3A6278848")
+            .with_body(response_json)
+            .create();
+
+        assert_eq!(
+            client
+                .get_posts(&[6278848])
                 .try_collect::<Vec<_>>()
                 .await
                 .unwrap(),

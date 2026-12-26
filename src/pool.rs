@@ -32,7 +32,6 @@ pub struct Pool {
     pub description: String,
     pub is_active: bool,
     pub category: PoolCategory,
-    pub is_deleted: bool,
     pub post_ids: Vec<u64>,
     pub creator_name: String,
     pub post_count: u64,
