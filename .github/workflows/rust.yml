@@ -13,7 +13,7 @@ jobs:
   build:
     strategy:
       matrix:
-        rust-version: ["1.70", "stable"]
+        rust-version: ["1.88", "stable"]
     runs-on: ubuntu-latest
 
     steps:
