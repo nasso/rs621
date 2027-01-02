@@ -104,3 +104,5 @@ pub mod pool;
 
 /// Tag management.
 pub mod tag;
+
+mod platform;

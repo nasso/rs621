@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 
 use crate::client::{Client, Cursor};
 use crate::error::Result as Rs621Result;
+use crate::platform;
 
 use either::Either;
 
@@ -343,42 +344,10 @@ impl Client {
     /// }
     /// # Ok(()) }
     /// ```
-    #[cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))]
     pub fn tag_search(
         &self,
         query: Query,
-    ) -> impl Stream<Item = Rs621Result<Tag>> + '_ + Send + Sync {
-        // TODO: There should be a way to use `try_unfold` here instead.
-        unfold(Some(query), move |query| self.tag_search_page(query))
-            .map(futures::stream::iter)
-            .flatten()
-    }
-
-    /// Returns a Stream over all the [`Tag`]s matching the search query.
-    ///
-    /// ```no_run
-    /// # use rs621::client::Client;
-    /// # use rs621::tag::Query;
-    /// use futures::prelude::*;
-    ///
-    /// # #[tokio::main]
-    /// # async fn main() -> rs621::error::Result<()> {
-    /// let client = Client::new("https://e926.net", "MyProject/1.0 (by username on e621)")?;
-    ///
-    /// let query = Query::new()
-    ///     .name("fluffy")
-    ///     .per_page(1);
-    ///
-    /// let tag_stream = client.tag_search(query);
-    /// futures::pin_mut!(tag_stream);
-    ///
-    /// while let Some(tag) = tag_stream.next().await {
-    ///     assert_eq!(tag?.name, "fluffy");
-    /// }
-    /// # Ok(()) }
-    /// ```
-    #[cfg(any(target_arch = "wasm32", target_arch = "wasm64"))]
-    pub fn tag_search(&self, query: Query) -> impl Stream<Item = Rs621Result<Tag>> + '_ {
+    ) -> impl Stream<Item = Rs621Result<Tag>> + '_ + platform::Send + platform::Sync {
         // TODO: There should be a way to use `try_unfold` here instead.
         unfold(Some(query), move |query| self.tag_search_page(query))
             .map(futures::stream::iter)
