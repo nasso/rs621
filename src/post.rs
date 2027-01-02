@@ -177,14 +177,16 @@ pub struct Post {
     pub is_favorited: bool,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-struct PostListApiResponse {
-    pub posts: Vec<Post>,
+#[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
+#[non_exhaustive]
+pub struct PostFavorite {
+    pub post_id: u64,
+    pub favorite_count: u64,
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
-struct PostShowApiResponse {
-    pub post: Post,
+struct PostListApiResponse {
+    pub posts: Vec<Post>,
 }
 
 fn nullable_bool_from_json<'de, D>(de: D) -> Result<bool, D::Error>
@@ -230,7 +232,7 @@ where
         let ordered = tags.iter().any(|t| t.starts_with("order:"));
 
         Query {
-            url_encoded_tags,
+            url_encoded_tags: url_encoded_tags.into_owned(),
             ordered,
         }
     }
@@ -300,7 +302,7 @@ impl<'a> Stream for PostSearchStream<'a> {
                                             .rev()
                                             .map(Ok)
                                             .collect(),
-                                        Err(e) => vec![Err(Error::Serial(format!("{}", e)))],
+                                        Err(e) => vec![Err(e.into())],
                                     };
 
                                 let last_id = match this.chunk.first() {
@@ -452,7 +454,7 @@ where
                                             .rev()
                                             .map(Ok)
                                             .collect(),
-                                        Err(e) => vec![Err(Error::Serial(format!("{}", e)))],
+                                        Err(e) => vec![Err(e.into())],
                                     };
 
                                 QueryPollRes::NotFetching
@@ -591,11 +593,11 @@ impl Client {
     /// # async fn main() -> rs621::error::Result<()> {
     /// let client = Client::new("https://e926.net", "MyProject/1.0 (by username on e621)")?;
     ///
-    /// let post = client.post_favorite(1234).await?;
-    /// assert_eq!(post.id, 1234);
+    /// let response = client.post_favorite(1234).await?;
+    /// assert_eq!(response.post_id, 1234);
     /// # Ok(()) }
     /// ```
-    pub async fn post_favorite(&self, id: u64) -> Result<Post, Error> {
+    pub async fn post_favorite(&self, id: u64) -> Result<PostFavorite, Error> {
         #[derive(Serialize)]
         struct Form {
             post_id: u64,
@@ -605,13 +607,7 @@ impl Client {
             .post_form("/favorites.json", &Form { post_id: id })
             .await?;
 
-        let value = response
-            .as_object()
-            .and_then(|o| o.get("post"))
-            .cloned()
-            .ok_or_else(|| Error::Serial("unexpected response".into()))?;
-
-        serde_json::from_value(value).map_err(|e| Error::Serial(format!("{}", e)))
+        Ok(serde_json::from_value(response)?)
     }
 
     /// Mark a [`Post`] (identified by `id`) as no longer particularly liked.
@@ -675,7 +671,7 @@ impl Client {
             )
             .await?;
 
-        serde_json::from_value(response).map_err(|e| Error::Serial(format!("{}", e)))
+        Ok(serde_json::from_value(response)?)
     }
 }
 
@@ -727,19 +723,10 @@ mod tests {
         .with_body(include_str!("mocked/favorite.json"))
         .create();
 
-        let expected =
-            serde_json::from_str::<serde_json::Value>(include_str!("mocked/favorite.json"))
-                .unwrap()
-                .as_object()
-                .unwrap()
-                .get("post")
-                .cloned()
-                .unwrap();
+        let expected: PostFavorite =
+            serde_json::from_str(include_str!("mocked/favorite.json")).unwrap();
 
-        assert_eq!(
-            client.post_favorite(3758515).await.unwrap(),
-            serde_json::from_value(expected).unwrap(),
-        );
+        assert_eq!(client.post_favorite(3758515).await.unwrap(), expected,);
     }
 
     #[tokio::test]
@@ -779,8 +766,9 @@ mod tests {
             client
                 .post_search(query)
                 .take(100)
-                .collect::<Vec<_>>()
-                .await,
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap(),
             serde_json::from_str::<PostListApiResponse>(include_str!(
                 "mocked/320_page-1_fluffy_rating-s_order-score.json"
             ))
@@ -788,7 +776,6 @@ mod tests {
             .posts
             .into_iter()
             .take(100)
-            .map(|x| Ok(x))
             .collect::<Vec<_>>()
         );
     }
@@ -828,8 +815,9 @@ mod tests {
             client
                 .post_search(query)
                 .take(400)
-                .collect::<Vec<_>>()
-                .await,
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap(),
             serde_json::from_str::<PostListApiResponse>(PAGES[0])
                 .unwrap()
                 .posts
@@ -841,7 +829,6 @@ mod tests {
                         .into_iter()
                 )
                 .take(400)
-                .map(|x| Ok(x))
                 .collect::<Vec<_>>()
         );
     }
@@ -853,7 +840,7 @@ mod tests {
         let query = Query::from(&["fluffy", "rating:s"][..]);
         let response_json = include_str!("mocked/320_fluffy_rating-s_before-2269211.json");
         let response: PostListApiResponse = serde_json::from_str(response_json).unwrap();
-        let expected: Vec<_> = response.posts.into_iter().take(80).map(|x| Ok(x)).collect();
+        let expected: Vec<_> = response.posts.into_iter().take(80).collect();
 
         let _m = mock(
             "GET",
@@ -869,8 +856,9 @@ mod tests {
             client
                 .post_search_from_page(query, Cursor::Before(2269211))
                 .take(80)
-                .collect::<Vec<_>>()
-                .await,
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap(),
             expected
         );
     }
@@ -895,7 +883,6 @@ mod tests {
             .into_iter()
             .chain(responses[1].take().unwrap().posts.into_iter())
             .take(400)
-            .map(|x| Ok(x))
             .collect();
 
         let _m = [
@@ -923,8 +910,9 @@ mod tests {
             client
                 .post_search(query)
                 .take(400)
-                .collect::<Vec<_>>()
-                .await,
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap(),
             expected
         );
     }
@@ -947,7 +935,12 @@ mod tests {
         .create();
 
         assert_eq!(
-            client.post_search(query).take(5).collect::<Vec<_>>().await,
+            client
+                .post_search(query)
+                .take(5)
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap(),
             vec![]
         );
     }
@@ -959,7 +952,7 @@ mod tests {
         let query = Query::from(&["fluffy", "rating:s"][..]);
         let response_json = include_str!("mocked/320_fluffy_rating-s.json");
         let response: PostListApiResponse = serde_json::from_str(response_json).unwrap();
-        let expected: Vec<_> = response.posts.into_iter().take(5).map(|x| Ok(x)).collect();
+        let expected: Vec<_> = response.posts.into_iter().take(5).collect();
 
         let _m = mock(
             "GET",
@@ -972,7 +965,12 @@ mod tests {
         .create();
 
         assert_eq!(
-            client.post_search(query).take(5).collect::<Vec<_>>().await,
+            client
+                .post_search(query)
+                .take(5)
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap(),
             expected
         );
     }
@@ -992,9 +990,10 @@ mod tests {
         assert_eq!(
             client
                 .get_posts(&[8595, 535, 2105, 1470])
-                .collect::<Vec<_>>()
-                .await,
-            expected.into_iter().map(|p| Ok(p)).collect::<Vec<_>>(),
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap(),
+            expected,
         );
     }
 }

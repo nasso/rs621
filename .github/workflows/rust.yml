@@ -11,15 +11,27 @@ env:
 
 jobs:
   build:
+    strategy:
+      matrix:
+        rust-version: ["1.88", "stable"]
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v2
       - name: Install OpenSSL
         run: sudo apt-get install libssl-dev
-      - name: Build
-        run: cargo clippy --verbose
+      - name: Install Rust
+        run: rustup default ${{ matrix.rust-version }}
+      - name: Add Target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Clippy
+        if: ${{ matrix.rust-version != 'stable' }} # Clippy might disagree between versions so pin one.
+        run: |
+          rustup component add clippy
+          cargo clippy --verbose
       - name: Run tests (All Features)
         run: cargo test --verbose --all-features
       - name: Run tests (No Default Features)
         run: cargo test --verbose --no-default-features
+      - name: Build (wasm32)
+        run: cargo build --verbose --target wasm32-unknown-unknown
