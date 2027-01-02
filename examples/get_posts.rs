@@ -11,7 +11,7 @@ async fn main() -> rs621::error::Result<()> {
 
     while let Some(post) = post_stream.next().await {
         match post {
-            Ok(post) => println!("- #{} with a score of {}", post.id, post.score.total),
+            Ok(post) => println!("- #{} with a score of {}", post.id, post.stats.score.total),
             Err(e) => println!("- couldn't load post: {}", e),
         }
     }

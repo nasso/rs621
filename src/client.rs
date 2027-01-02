@@ -18,8 +18,9 @@ const REQ_COOLDOWN_DURATION: std::time::Duration = std::time::Duration::from_mil
 use futures::Future;
 use reqwest::{Response, Url};
 use serde::Serialize;
-
 use serde_with::{DeserializeFromStr, SerializeDisplay};
+
+use crate::platform::SendFuture;
 
 use {
     super::error::{Error, Result},
@@ -27,12 +28,12 @@ use {
     std::{fmt, num::ParseIntError, str::FromStr},
 };
 
-#[cfg(any(target_arch = "wasm32", target_arch = "wasm64"))]
+#[cfg(target_family = "wasm")]
 fn create_header_map<T: AsRef<[u8]>>(_user_agent: T) -> Result<HeaderMap> {
     Ok(HeaderMap::new())
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))]
+#[cfg(not(target_family = "wasm"))]
 fn create_header_map<T: AsRef<[u8]>>(user_agent: T) -> Result<HeaderMap> {
     if user_agent.as_ref() == b"" {
         Err(Error::CannotCreateClient(String::from(
@@ -50,12 +51,12 @@ fn create_header_map<T: AsRef<[u8]>>(user_agent: T) -> Result<HeaderMap> {
     }
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))]
+#[cfg(not(target_family = "wasm"))]
 fn create_extra_query<T: AsRef<[u8]>>(_user_agent: T) -> Result<Vec<(String, String)>> {
     Ok(Default::default())
 }
 
-#[cfg(any(target_arch = "wasm32", target_arch = "wasm64"))]
+#[cfg(target_family = "wasm")]
 fn create_extra_query<T: AsRef<[u8]>>(user_agent: T) -> Result<Vec<(String, String)>> {
     let value = std::str::from_utf8(user_agent.as_ref())
         .map_err(|e| Error::InvalidHeaderValue(format!("{}", e)))?;
@@ -63,11 +64,7 @@ fn create_extra_query<T: AsRef<[u8]>>(user_agent: T) -> Result<Vec<(String, Stri
     Ok(vec![("_client".into(), value.into())])
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))]
-pub(crate) type QueryFuture = Box<dyn Future<Output = Result<serde_json::Value>> + Send>;
-
-#[cfg(any(target_arch = "wasm32", target_arch = "wasm64"))]
-pub(crate) type QueryFuture = Box<dyn Future<Output = Result<serde_json::Value>>>;
+pub(crate) type QueryFuture = Box<dyn SendFuture<Output = Result<serde_json::Value>>>;
 
 /// Where to begin returning results from in paginated requests.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, SerializeDisplay, DeserializeFromStr)]
@@ -121,10 +118,10 @@ impl Client {
     fn create(url: &str, user_agent: impl AsRef<[u8]>, proxy: Option<&str>) -> Result<Self> {
         let client = reqwest::Client::builder();
         let client = match proxy {
-            #[cfg(any(target_arch = "wasm32", target_arch = "wasm64"))]
+            #[cfg(target_family = "wasm")]
             Some(_) => panic!("proxies are not supported in wasm"),
 
-            #[cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))]
+            #[cfg(not(target_family = "wasm"))]
             Some(proxy) => {
                 let proxy = reqwest::Proxy::https(proxy)
                     .map_err(|e| Error::CannotCreateClient(format!("{}", e)))?;
@@ -232,11 +229,7 @@ impl Client {
     where
         T: serde::Serialize,
     {
-        self.post_response(endpoint, body)
-            .await?
-            .json()
-            .await
-            .map_err(|e| Error::Serial(format!("{e}")))
+        Ok(self.post_response(endpoint, body).await?.json().await?)
     }
 
     pub(crate) async fn delete(&self, endpoint: &str) -> Result<()> {
@@ -250,6 +243,40 @@ impl Client {
         self.post_response(endpoint, &Form { _method: "delete" })
             .await?;
         Ok(())
+    }
+
+    pub(crate) async fn get_json_endpoint_query<T, R>(&self, endpoint: &str, query: &T) -> Result<R>
+    where
+        T: serde::Serialize,
+        R: serde::de::DeserializeOwned,
+    {
+        let url = self.url(endpoint)?;
+        let future = self
+            .client
+            .get(url.clone())
+            .query(query)
+            .headers(self.headers.clone())
+            .send();
+
+        let res = self
+            .rate_limit
+            .clone()
+            .check(future)
+            .await
+            .map_err(|x| Error::CannotSendRequest(x.to_string()))?;
+
+        if res.status().is_success() {
+            Ok(res.json().await?)
+        } else {
+            Err(Error::Http {
+                url: res.url().clone(),
+                code: res.status().as_u16(),
+                reason: match res.json::<serde_json::Value>().await {
+                    Ok(v) => v["reason"].as_str().map(ToString::to_string),
+                    Err(_) => None,
+                },
+            })
+        }
     }
 
     pub fn get_json_endpoint(
@@ -267,9 +294,7 @@ impl Client {
                 .map_err(|e| Error::CannotSendRequest(format!("{}", e)))?;
 
             if res.status().is_success() {
-                res.json()
-                    .await
-                    .map_err(|e| Error::Serial(format!("{}", e)))
+                Ok(res.json().await?)
             } else {
                 Err(Error::Http {
                     url: url?,
@@ -300,15 +325,21 @@ mod tests {
             .create();
 
         let server_url = Url::parse(&mockito::server_url()).unwrap();
-
-        assert_eq!(
-            client.get_json_endpoint("/post/show.json?id=8595").await,
-            Err(crate::error::Error::Http {
-                url: server_url.join("/post/show.json?id=8595").unwrap(),
+        let err = client
+            .get_json_endpoint("/post/show.json?id=8595")
+            .await
+            .unwrap_err();
+        match err {
+            crate::error::Error::Http {
+                url,
                 code: 500,
-                reason: Some(String::from("foo"))
-            })
-        );
+                reason,
+            } => {
+                assert_eq!(url, server_url.join("/post/show.json?id=8595").unwrap());
+                assert_eq!(reason, Some(String::from("foo")));
+            }
+            _ => panic!("expected Http error"),
+        }
     }
 
     #[tokio::test]
@@ -320,13 +351,78 @@ mod tests {
             .create();
 
         assert_eq!(
-            client.get_json_endpoint("/post/show.json?id=8595").await,
-            Ok({
+            client
+                .get_json_endpoint("/post/show.json?id=8595")
+                .await
+                .unwrap()
+                .as_object()
+                .unwrap(),
+            &{
                 let mut m = serde_json::Map::new();
                 m.insert(String::from("dummy"), "json".into());
-                m.into()
-            })
+                m
+            }
         );
+    }
+
+    #[tokio::test]
+    async fn get_json_endpoint_query_success() {
+        #[derive(Serialize)]
+        struct Query {
+            id: u64,
+        }
+
+        let client = Client::new(&mockito::server_url(), b"rs621/unit_test").unwrap();
+
+        let _m = mock("GET", "/post/show.json?id=8595")
+            .with_body(r#"{"dummy":"json"}"#)
+            .create();
+
+        let query = Query { id: 8595 };
+        assert_eq!(
+            client
+                .get_json_endpoint_query::<_, serde_json::Value>("/post/show.json", &query)
+                .await
+                .unwrap(),
+            serde_json::json!({
+                "dummy": "json",
+            }),
+        );
+    }
+
+    #[tokio::test]
+    async fn get_json_endpoint_query_http_error() {
+        #[derive(Serialize)]
+        struct Query {
+            id: u64,
+        }
+
+        let client = Client::new(&mockito::server_url(), b"rs621/unit_test").unwrap();
+
+        // note: these are still using old endpoint but it doesn't matter here
+        let _m = mock("GET", "/post/show.json?id=8595")
+            .with_status(500)
+            .with_body(r#"{"success":false,"reason":"foo"}"#)
+            .create();
+
+        let server_url = Url::parse(&mockito::server_url()).unwrap();
+
+        let query = Query { id: 8595 };
+        let err = client
+            .get_json_endpoint_query::<_, serde_json::Value>("/post/show.json", &query)
+            .await
+            .unwrap_err();
+        match err {
+            crate::error::Error::Http {
+                url,
+                code: 500,
+                reason,
+            } => {
+                assert_eq!(url, server_url.join("/post/show.json?id=8595").unwrap());
+                assert_eq!(reason, Some(String::from("foo")));
+            }
+            _ => panic!("expected Http error"),
+        }
     }
 
     #[tokio::test]

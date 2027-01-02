@@ -42,7 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     while let Some(post) = result_stream.next().await {
         match post {
-            Ok(post) => println!("- #{}: {:?}", post.id, post.file.url),
+            Ok(post) => println!("- #{}: {:?}", post.id, post.files.original.url),
             Err(e) => println!("- couldn't load post: {}", e),
         }
     }
